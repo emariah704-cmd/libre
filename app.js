@@ -5,7 +5,7 @@ const GENRES={'Romance':'love stories','Suspense':'thriller','Drama':'domestic f
 const CATS=['Enredo','Personagens','Escrita','Ambientação','Desenvolvimento','Final'];
 const PROS=['Personagens marcantes','Escrita bonita','Ritmo envolvente','Final satisfatório','Reviravoltas','Ambientação imersiva','Emocionante','Diálogos bons'];
 const CONS=['Ritmo lento','Personagens rasos','Previsível','Final fraco','Repetitivo','Escrita cansativa','Pontas soltas','Final corrido'];
-const FORMATS=['Livro físico','Kindle/e-book'];
+const FORMATS=['Livro físico','Kindle/e-book','Não informado'];
 const fresh=()=>({version:1,books:[],sessions:[],notes:[],prefs:{liked:[],disliked:[],genres:[],avoid:[],hidden:[]},custom:{pros:[],cons:[]},feedback:{},timer:null,lastBackup:null});
 let S=fresh();
 
@@ -56,6 +56,7 @@ const pct=b=>b.pages?Math.min(100,Math.round((b.currentPage||0)/b.pages*100)):nu
 const progress=b=>b.pages?`<div class="bar" aria-hidden="true"><i style="width:${pct(b)}%"></i></div><div class="muted">Página ${b.currentPage||0} de ${b.pages} · ${pct(b)}%</div>`:`<div class="muted">Página ${b.currentPage||0} · total de páginas indisponível</div>`;
 function setStatus(b,st){
   const old=b.status; if(old===st)return;
+  b.updated=true;
   const active=x=>x==='lendo'||x==='relendo';
   /* nova leitura (releitura) começa um ciclo novo, sem misturar o histórico */
   if(old==='lido'){b.cycle++;b.basePage=0;b.currentPage=0;b.start='';b.end=''}
@@ -70,7 +71,7 @@ function syncRead(b){
   if(b.status==='lido'){const r={cycle:b.cycle,start:b.start,end:b.end,pages:b.pages||0};i<0?b.reads.push(r):b.reads[i]=r}
   else if(i>=0)b.reads.splice(i,1);
 }
-function newBook(d={}){return {id:uid(),workId:uid(),title:'',author:'',publisher:'',pages:null,genres:[],subgenres:[],language:'',format:FORMATS[0],start:'',end:'',status:'quero',rating:null,cats:{},pros:[],cons:[],comment:'',spoiler:false,abandonReason:'',weighAbandon:false,cover:'',isbn:'',olKey:'',synopsis:'',subjects:[],currentPage:0,basePage:0,cycle:0,reads:[],created:new Date().toISOString(),...d}}
+function newBook(d={}){return {id:uid(),workId:uid(),title:'',author:'',publisher:'',pages:null,genres:[],subgenres:[],language:'',format:FORMATS[0],start:'',end:'',status:'quero',rating:null,cats:{},pros:[],cons:[],comment:'',spoiler:false,abandonReason:'',weighAbandon:false,cover:'',isbn:'',grId:'',tags:[],olKey:'',synopsis:'',subjects:[],currentPage:0,basePage:0,cycle:0,reads:[],created:new Date().toISOString(),...d}}
 
 /* ---------- início ---------- */
 VIEWS.inicio=()=>{
@@ -90,26 +91,30 @@ VIEWS.inicio=()=>{
 };
 
 /* ---------- biblioteca ---------- */
-const F={q:'',status:'',genre:'',format:'',sort:'recentes'};
+const F={q:'',status:'',genre:'',format:'',tag:'',sort:'recentes'};
 const tile=b=>`<a class="tile" href="#livro/${b.id}">${cover(b)}<b>${esc(b.title)}</b><div class="muted">${esc(b.author)}</div><div class="muted">${starText(b.rating)} ${STATUS[b.status]}</div></a>`;
 function shelf(){
-  let l=S.books.filter(b=>(!F.status||b.status===F.status)&&(!F.genre||b.genres.includes(F.genre))&&(!F.format||b.format===F.format)&&norm(b.title+' '+b.author+' '+b.publisher).includes(norm(F.q)));
+  let l=S.books.filter(b=>(!F.status||b.status===F.status)&&(!F.genre||b.genres.includes(F.genre))&&(!F.format||b.format===F.format)&&(!F.tag||(b.tags||[]).includes(F.tag))&&norm(b.title+' '+b.author+' '+b.publisher).includes(norm(F.q)));
   const by={recentes:(a,b)=>b.created.localeCompare(a.created),titulo:(a,b)=>a.title.localeCompare(b.title,'pt'),autor:(a,b)=>a.author.localeCompare(b.author,'pt'),nota:(a,b)=>(b.rating||0)-(a.rating||0)};
   l.sort(by[F.sort]);
   return l.length?`<div class="grid">${l.map(tile).join('')}</div>`:`<p class="muted">${S.books.length?'Nenhum livro com esses filtros.':'Sua estante está vazia. Adicione o primeiro livro.'}</p>`;
 }
 VIEWS.biblioteca=()=>{
   const genres=[...new Set(S.books.flatMap(b=>b.genres))].sort();
-  return `<h1>Minha biblioteca</h1><div class="row"><button class="primary" data-act="addMenu">Adicionar livro</button></div>
+  const tags=[...new Set(S.books.flatMap(b=>b.tags||[]))].sort();
+  return `<h1>Minha biblioteca</h1><div class="row"><button class="primary" data-act="addMenu">Adicionar livro</button><button data-act="csv">Importar planilha</button></div>
+  ${S.lastImport?'<button class="link" data-act="undoImport">Desfazer última importação</button>':''}
+  <p class="muted">${S.books.length} livro(s) na estante</p>
   <input type="search" data-filter="q" value="${esc(F.q)}" placeholder="Buscar por título, autor ou editora" aria-label="Buscar na biblioteca">
   <div class="two">
   <select data-filter="status" aria-label="Status">${opt('',F.status,'Todos os status')}${Object.entries(STATUS).map(([k,v])=>opt(k,F.status,v)).join('')}</select>
   <select data-filter="genre" aria-label="Gênero">${opt('',F.genre,'Todos os gêneros')}${genres.map(g=>opt(g,F.genre)).join('')}</select>
   <select data-filter="format" aria-label="Formato">${opt('',F.format,'Todos os formatos')}${FORMATS.map(g=>opt(g,F.format)).join('')}</select>
   <select data-filter="sort" aria-label="Ordenar">${opt('recentes',F.sort,'Mais recentes')}${opt('titulo',F.sort,'Título')}${opt('autor',F.sort,'Autor')}${opt('nota',F.sort,'Melhor nota')}</select></div>
+  ${tags.length?`<select data-filter="tag" aria-label="Estante">${opt('',F.tag,'Todas as estantes')}${tags.map(t=>opt(t,F.tag)).join('')}</select>`:''}
   <div id="shelf" style="margin-top:16px">${shelf()}</div>`;
 };
-ACT.addMenu=()=>modal(`<h2>Adicionar livro</h2><div class="row"><button class="primary" data-act="catalog">Pesquisar no catálogo</button><button data-act="manual">Cadastrar manualmente</button></div>`);
+ACT.addMenu=()=>modal(`<h2>Adicionar livro</h2><div class="row"><button class="primary" data-act="catalog">Pesquisar no catálogo</button><button data-act="manual">Cadastrar manualmente</button><button data-act="csv">Importar planilha</button></div>`);
 ACT.manual=()=>bookForm(newBook(),true);
 ACT.edit=el=>bookForm(book(el.dataset.id));
 ACT.edition=el=>{const b=book(el.dataset.id);bookForm(newBook({workId:b.workId,title:b.title,author:b.author,genres:[...b.genres],subgenres:[...b.subgenres],olKey:b.olKey,synopsis:b.synopsis,subjects:[...b.subjects]}),true)};
@@ -147,7 +152,7 @@ SUBMIT.book=async(f,d)=>{
   if(draft.isNew&&S.books.some(x=>norm(x.title)===norm(d.title)&&norm(x.author)===norm(d.author)&&x.format===d.format&&norm(x.publisher)===norm(d.publisher))&&!confirm('Já existe uma edição igual na biblioteca. Adicionar mesmo assim?'))return;
   const same=draft.isNew&&S.books.find(x=>norm(x.title)===norm(d.title)&&norm(x.author)===norm(d.author));
   const status=d.status, start=d.start, end=d.end;
-  const b={...old,title:d.title.trim(),author:d.author.trim(),publisher:d.publisher.trim(),pages,language:d.language.trim(),format:d.format,isbn:d.isbn.trim(),synopsis:d.synopsis.trim(),genres:[...new Set([...pressed(f,'genres'),...list(d.otherGenres)])],subgenres:list(d.subgenres),cover:draft.cover,reads:[...old.reads]};
+  const b={...old,updated:!draft.isNew,title:d.title.trim(),author:d.author.trim(),publisher:d.publisher.trim(),pages,language:d.language.trim(),format:d.format,isbn:d.isbn.trim(),synopsis:d.synopsis.trim(),genres:[...new Set([...pressed(f,'genres'),...list(d.otherGenres)])],subgenres:list(d.subgenres),cover:draft.cover,reads:[...old.reads]};
   if(same)b.workId=same.workId;
   if('currentPage' in d)b.basePage=cur||0;
   if(draft.isNew)b.status='quero';
@@ -172,9 +177,9 @@ VIEWS.livro=id=>{
   return `<a href="#biblioteca" class="muted">‹ Biblioteca</a>
   <div class="media" style="margin-top:10px">${cover(b)}<div><h1 style="font-size:1.5rem">${esc(b.title)}</h1><div>${esc(b.author)||'<span class="muted">autor indisponível</span>'}</div>
   <select data-status="${b.id}" aria-label="Status do livro">${Object.entries(STATUS).map(([k,v])=>opt(k,b.status,v)).join('')}</select></div></div>
-  <div class="card">${info('Editora',b.publisher)}${info('Páginas',b.pages)}${info('Idioma',b.language)}${info('Formato',b.format)}${info('Gêneros',b.genres.join(', '))}${info('Subgêneros',b.subgenres.join(', '))}${info('ISBN',b.isbn)}${info('Início',b.start&&fmtDate(b.start))}${info('Término',b.end&&fmtDate(b.end))}
+  <div class="card">${info('Editora',b.publisher)}${info('Páginas',b.pages)}${info('Idioma',b.language)}${info('Formato',b.format)}${info('Gêneros',b.genres.join(', '))}${info('Subgêneros',b.subgenres.join(', '))}${info('ISBN',b.isbn)}${b.tags?.length?info('Estantes',b.tags.join(', ')):''}${info('Início',b.start&&fmtDate(b.start))}${info('Término',b.end&&fmtDate(b.end))}
   ${b.olKey?`<a href="https://openlibrary.org${esc(b.olKey)}" target="_blank" rel="noopener">Fonte: Open Library</a>`:''}</div>
-  <div class="row"><button data-act="edit" data-id="${id}">Editar</button><button data-act="edition" data-id="${id}">Outra edição</button><button data-act="similar" data-id="${id}">Semelhantes</button><button class="danger" data-act="delBook" data-id="${id}">Excluir</button></div>
+  <div class="row"><button data-act="edit" data-id="${id}">Editar</button><button data-act="edition" data-id="${id}">Outra edição</button>${b.cover?'':`<button data-act="findCover" data-id="${id}">Buscar capa</button>`}<button data-act="similar" data-id="${id}">Semelhantes</button><button class="danger" data-act="delBook" data-id="${id}">Excluir</button></div>
   ${eds.length?`<h2>Outras edições</h2>${eds.map(e=>`<div><a href="#livro/${e.id}">${esc(e.publisher||'Editora não informada')} · ${esc(e.format)}</a></div>`).join('')}`:''}
   <h2>Sinopse</h2>${b.synopsis?`<div class="pre">${esc(b.synopsis)}</div>`:`<p class="muted">Indisponível.</p>`}
   <h2>Minha avaliação</h2><div class="card">${b.rating?`<b>${starText(b.rating)} de 5</b>`:'<span class="muted">Sem nota geral.</span>'}
@@ -210,7 +215,7 @@ ACT.rate=el=>{const b=book(el.dataset.id);modal(`<h2>${esc(b.title)}</h2><p clas
   <div class="row"><button class="primary">Salvar avaliação</button></div></form>`)};
 SUBMIT.rate=(f,d)=>{
   const b=book(f.dataset.id), val=n=>num($(`[data-stars="${n}"]`,f).dataset.value);
-  b.rating=val('rating');b.cats={};CATS.forEach(c=>{if(val(c))b.cats[c]=val(c)});
+  b.updated=true;b.rating=val('rating');b.cats={};CATS.forEach(c=>{if(val(c))b.cats[c]=val(c)});
   for(const [g,field] of [['pros','newPro'],['cons','newCon']]){const added=list(d[field]);S.custom[g]=[...new Set([...S.custom[g],...added])];b[g]=[...new Set([...pressed(f,g),...added])]}
   b.comment=d.comment.trim();b.spoiler=!!d.spoiler;
   if('abandonReason' in d){b.abandonReason=d.abandonReason.trim();b.weighAbandon=!!d.weigh}

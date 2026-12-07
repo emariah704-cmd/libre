@@ -17,7 +17,7 @@ const noteCard=n=>`<div class="card ${n.type==='nota'?'nota':'trecho'}"><div cla
 VIEWS.diario=()=>{
   const books=[...new Set([...S.notes.map(noteBook),...S.sessions.map(s=>book(s.bookId)?.title).filter(Boolean)])].sort();
   const tags=[...new Set(S.notes.flatMap(n=>n.tags))].sort();
-  return `<h1>Diário literário</h1><div class="row"><button class="primary" data-act="note">Novo registro</button><label class="btn">Importar do Kindle<input type="file" accept=".txt,.html,.htm,text/plain,text/html" data-kindle hidden></label></div>
+  return `<h1>Diário literário</h1><div class="row"><button class="primary" data-act="note">Novo registro</button><label class="btn">Importar do Kindle<input type="file" accept=".txt,.html,.htm,text/plain,text/html" data-kindle hidden></label>${loose().length?'<button data-act="relink">Vincular destaques soltos</button>':''}</div>
   <p class="muted">Não há sincronização automática. Importe o <b>My Clippings.txt</b> (copiado do aparelho Kindle) ou o <b>HTML de anotações</b> exportado pelo app Kindle. Nenhuma senha é pedida.</p>
   <input type="search" data-diary="q" value="${esc(D.q)}" placeholder="Pesquisar palavras ou frases" aria-label="Pesquisar no diário">
   <div class="two"><select data-diary="book" aria-label="Livro">${opt('',D.book,'Todos os livros')}${books.map(b=>opt(b,D.book)).join('')}</select>
@@ -32,7 +32,7 @@ ACT.note=el=>{const n=S.notes.find(x=>x.id===el.dataset.id)||{type:'trecho',text
   <label>Tipo<select name="type">${Object.entries(NOTE_TYPES).map(([k,v])=>opt(k,n.type,v)).join('')}</select></label>
   <label>Livro<select name="bookId">${opt('',n.bookId,n.bookTitle?n.bookTitle+' (fora da biblioteca)':'Sem livro')}${S.books.map(b=>opt(b.id,n.bookId,b.title+' · '+b.format)).join('')}</select></label>
   <label>Texto *<textarea name="text" required>${esc(n.text)}</textarea></label><label>Meu comentário<textarea name="comment">${esc(n.comment)}</textarea></label>
-  <div class="two"><label>Capítulo<input name="chapter" value="${esc(n.chapter)}"></label><label>Data<input type="date" name="date" value="${n.date}" required></label></div>
+  <div class="two"><label>Capítulo<input name="chapter" value="${esc(n.chapter)}"></label><label>Data<input type="date" name="date" value="${n.date}"></label></div>
   <label>Etiquetas (vírgulas separam)<input name="tags" value="${esc(n.tags.join(', '))}"></label>
   <label class="check"><input type="checkbox" name="spoiler" ${n.spoiler?'checked':''}> Spoiler</label><label class="check"><input type="checkbox" name="fav" ${n.fav?'checked':''}> Favorito</label>
   <div class="row"><button class="primary">Salvar</button></div></form>`)};
@@ -48,7 +48,7 @@ function clipDate(meta){
   const m=norm(meta.split('|').pop()), p=m.match(/(\d{1,2}) de (\w+) de (\d{4})/);
   if(p&&MONTHS.includes(p[2]))return `${p[3]}-${String(MONTHS.indexOf(p[2])+1).padStart(2,'0')}-${p[1].padStart(2,'0')}`;
   const t=new Date(m.replace(/^.*?(added on)\s*\w+,\s*/,''));
-  return isNaN(t)?today():new Date(t-t.getTimezoneOffset()*6e4).toISOString().slice(0,10);
+  return isNaN(t)?'':new Date(t-t.getTimezoneOffset()*6e4).toISOString().slice(0,10);
 }
 function parseClippings(txt){
   return txt.replace(/﻿/g,'').split(/^=+\s*$/m).map(block=>{
@@ -61,28 +61,14 @@ function parseClippings(txt){
 }
 function parseKindleHTML(src){
   const doc=new DOMParser().parseFromString(src,'text/html');
-  const title=doc.querySelector('.bookTitle')?.textContent.trim(), author=doc.querySelector('.authors')?.textContent.trim()||'';
+  const title=doc.querySelector('.bookTitle')?.textContent.trim(), author=(doc.querySelector('.authors')?.textContent.trim()||'').replace(/^([^,;]+),\s*([^,;]+)$/,'$2 $1');
   if(!title)return [];
   let chapter='',heading='';const out=[];
   doc.querySelectorAll('.sectionHeading,.noteHeading,.noteText').forEach(e=>{const t=e.textContent.trim();
     if(e.classList.contains('sectionHeading'))chapter=t;else if(e.classList.contains('noteHeading'))heading=t;
-    else if(t)out.push({bookTitle:title,author,type:/^(note|nota)/i.test(heading)?'nota':'trecho',text:t,location:heading.split(' - ').pop(),chapter,date:today()})});
+    else if(t)out.push({bookTitle:title,author,type:/^(note|nota)/i.test(heading)?'nota':'trecho',text:t,location:heading.split(' - ').pop().trim(),chapter,date:''})});
   return out;
 }
-async function importKindle(file){
-  const src=await file.text(), found=/^\s*</.test(src.replace(/﻿/,''))?parseKindleHTML(src):parseClippings(src);
-  if(!found.length)return toast('Nenhum destaque reconhecido neste arquivo.');
-  const key=n=>norm(noteBook(n))+'|'+norm(n.text)+'|'+(n.location||'');
-  const seen=new Set(S.notes.map(n=>n.importKey||key(n)));let added=0;
-  for(const c of found){
-    const b=S.books.find(x=>norm(x.title)===norm(c.bookTitle));
-    const importKey=norm(c.bookTitle)+'|'+norm(c.text)+'|'+c.location;
-    if(seen.has(importKey))continue;seen.add(importKey);
-    S.notes.push({id:uid(),bookId:b?.id||'',bookTitle:c.bookTitle,type:c.type,text:c.text,comment:'',chapter:c.chapter,location:c.location,date:c.date,tags:[],fav:false,spoiler:false,source:'Kindle',importKey});added++;
-  }
-  commit(`${added} registro(s) importado(s); ${found.length-added} repetido(s) ignorado(s).`);
-}
-
 /* ---------- estatísticas ---------- */
 let YEAR='';
 const count=a=>Object.entries(a.reduce((m,x)=>(x&&(m[x]=(m[x]||0)+1),m),{})).sort((a,b)=>b[1]-a[1]);
@@ -299,7 +285,7 @@ function validate(j){
   d.books=d.books.map(b=>{if(!ID.test(b.id)||typeof b.title!=='string'||!STATUS[b.status])throw 0;const n=newBook(b);
     n.pages=Number(n.pages)||null;n.currentPage=Number(n.currentPage)||0;n.basePage=Number(n.basePage)||0;n.rating=Number(n.rating)||null;n.cycle=Number(n.cycle)||0;
     if(!okDate(n.start)||!okDate(n.end))throw 0;
-    for(const k of ['genres','subgenres','pros','cons','subjects','reads'])if(!Array.isArray(n[k]))throw 0;
+    for(const k of ['genres','subgenres','pros','cons','subjects','reads','tags'])if(!Array.isArray(n[k]))throw 0;
     n.cats=Object.fromEntries(CATS.map(c=>[c,Number(n.cats?.[c])]).filter(x=>x[1]));
     n.reads=n.reads.map(r=>{if(!okDate(r.start||'')||!okDate(r.end||''))throw 0;return {cycle:Number(r.cycle)||0,start:r.start||'',end:r.end||'',pages:Number(r.pages)||0}});
     n.created=String(n.created);return n});
@@ -331,6 +317,7 @@ document.addEventListener('change',async e=>{const t=e.target,file=t.files?.[0];
   if(t.dataset.status){const b=book(t.dataset.status);setStatus(b,t.value);commit('Status atualizado.')}
   if(t.hasAttribute('data-cover')&&file){try{draft.cover=await shrink(file);toast('Capa pronta. Salve o livro.')}catch(x){toast('Não consegui ler essa imagem.')}}
   if(t.hasAttribute('data-kindle')&&file){await importKindle(file);t.value=''}
+  
   if(t.hasAttribute('data-backup')&&file)readBackup(file)});
 document.addEventListener('error',e=>{if(e.target.tagName==='IMG')e.target.remove()},true);
 window.addEventListener('hashchange',()=>{closeModal();render();scrollTo(0,0)});
