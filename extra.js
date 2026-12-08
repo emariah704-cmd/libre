@@ -175,6 +175,9 @@ const genresFrom=subs=>{const s=subs.map(norm);return Object.entries(GENRES).fil
 
 /* ---------- recomendações ---------- */
 const SECTIONS={'Para você':'foryou','Semelhantes aos favoritos':'favs','Romances':'Romance','Suspenses':'Suspense','Dramas':'Drama','Fantasias':'Fantasia','Terror':'Terror','Literatura brasileira':'Literatura brasileira','Fora da zona de conforto':'out'};
+/* Priorização pedida pela Mariah: nacionais e atuais primeiro, sem excluir internacionais e antigos. */
+const isBR=w=>!!w.pt||genresFrom(w.subjects||[]).includes('Literatura brasileira')||specific(w.subjects||[]).some(s=>/brazil|brasil|brazilian/i.test(s));
+const recencyBoost=y=>!y?0:y>=2021?.9:y>=2016?.6:y>=2010?.3:0;
 let REC={section:'',items:[],loading:false,error:false,token:0};
 const pickRandom=a=>a[Math.floor(Math.random()*a.length)];
 const likedGenres=()=>{const {g}=affinity();return [...new Set([...S.prefs.genres,...Object.entries(g).filter(([,v])=>avg(v)>0).sort((a,b)=>avg(b[1])-avg(a[1])).map(x=>x[0])])].filter(x=>GENRES[x]&&!S.prefs.avoid.includes(x))};
@@ -204,9 +207,11 @@ async function gather(kind){
   if(kind==='favs'){const l=favorites().sort(()=>Math.random()-.5).slice(0,2);return (await Promise.all(l.map(b=>bySubjectsOf(b,'Parecido com')))).flat()}
   const genres=likedGenres().slice(0,3), out=[];
   if(!genres.length&&!favorites().length){
-    const pool=['Romance','Suspense','Fantasia','Literatura brasileira','Clássico'];
+    const pool=['Literatura brasileira','Romance','Suspense','Fantasia','Clássico'];
     return (await Promise.all(pool.map(g=>fromGenre(g,`Sugestão inicial de ${g}. Avalie livros para personalizar.`,6)))).flat();
   }
+  /* Prioriza nacionais e atuais no "Para você": busca brasileira primeiro, sem excluir os outros gêneros. */
+  out.push(...await fromGenre('Literatura brasileira','Nacional e atual: literatura brasileira, priorizada nas suas recomendações.',12));
   out.push(...(await Promise.all(genres.map(g=>fromGenre(g,genreWhy(g),16)))).flat());
   for(const b of favorites().filter(b=>b.author).slice(0,2)){
     const l=await search({author:b.author.split(',')[0],limit:6});
@@ -223,11 +228,12 @@ function rank(items){
   const seen=new Set();
   return items.filter(w=>{if(seen.has(w.key)||S.feedback[w.key]||mine.has(w.key)||mine.has(norm(w.title)))return false;seen.add(w.key);
       return !genresFrom(w.subjects).some(x=>S.prefs.avoid.includes(x))&&!S.prefs.avoid.includes(w.genre)})
-    .map(w=>{const subs=specific(w.subjects).map(norm);let s=Math.random()*.8+(w.votes>5?(w.rating||0)*.2:0)+(w.pt?.6:0);
+    .map(w=>{const subs=specific(w.subjects).map(norm);let s=Math.random()*.8+(w.votes>5?(w.rating||0)*.2:0)+(w.pt?1:0)+(isBR(w)?.7:0)+recencyBoost(w.year);
       genresFrom(w.subjects).forEach(x=>{if(g[x])s+=avg(g[x])*.5;if(S.prefs.genres.includes(x))s+=.5});
       const au=a[norm(w.author)];if(au)s+=avg(au);
       s+=Math.min(2,subs.filter(x=>good.includes(x)).length*.3)-Math.min(3,subs.filter(x=>bad.includes(x)).length*.4);
-      return {...w,score:s}}).sort((x,y)=>y.score-x.score);
+      const tag=[];if(isBR(w))tag.push('nacional');if(w.year>=2016)tag.push('atual');
+      return {...w,why:tag.length&&!w.why.includes('Nacional')?`${w.why} Priorizado por ser ${tag.join(' e ')}.`:w.why,score:s}}).sort((x,y)=>y.score-x.score);
 }
 async function loadRecs(label,fn){
   const token=++REC.token;REC={section:label,items:[],loading:true,error:false,token};render();
@@ -241,7 +247,7 @@ VIEWS.descobrir=()=>`<h1>Descobrir</h1>
   <div class="row"><button class="primary" data-act="surprise">✦ Surpreenda-me</button></div>
   <form data-form="like" class="row" style="flex-wrap:nowrap"><input name="q" required placeholder="Livros semelhantes a…" aria-label="Título de referência"><button>Buscar</button></form>
   <div class="chips">${Object.keys(SECTIONS).map(l=>`<button class="chip" data-act="section" data-v="${l}" aria-pressed="${REC.section===l}">${l}</button>`).join('')}</div>
-  ${REC.section?`<h2>${esc(REC.section)}</h2>`:'<p class="muted">Escolha uma sessão. As sugestões vêm da Open Library e são ordenadas pelas suas notas, características, gêneros e respostas anteriores. Os comentários em texto livre não são interpretados.</p>'}
+  ${REC.section?`<h2>${esc(REC.section)}</h2>`:'<p class="muted">Escolha uma sessão. As sugestões vêm da Open Library e são ordenadas pelas suas notas, características, gêneros e respostas anteriores. Priorizamos livros nacionais e atuais, sem deixar de fora internacionais e clássicos. Os comentários em texto livre não são interpretados.</p>'}
   ${REC.loading?'<p class="muted">Procurando no catálogo…</p>':REC.error?netError:REC.section?REC.items.slice(0,12).map(recCard).join('')||`<p class="muted">${REC.section.startsWith('Semelhantes aos')&&!favorites().length?'Avalie algum livro com 4 estrelas ou mais para usar esta sessão.':'Sem sugestões novas aqui por enquanto.'}</p>`:''}
   ${Object.keys(S.feedback).length?`<details><summary>Minhas respostas (${Object.keys(S.feedback).length})</summary>${Object.entries(S.feedback).map(([k,f])=>`<div>${esc(f.title)} <span class="muted">· ${{interesse:'tenho interesse',lido:'já li',nao:'não me interessa',combina:'não combina'}[f.action]||''}</span> <button class="link" data-act="undoFeedback" data-key="${esc(k)}">desfazer</button></div>`).join('')}</details>`:''}`;
 ACT.section=el=>loadRecs(el.dataset.v,()=>gather(SECTIONS[el.dataset.v]));
