@@ -175,9 +175,11 @@ const genresFrom=subs=>{const s=subs.map(norm);return Object.entries(GENRES).fil
 
 /* ---------- recomendações ---------- */
 const SECTIONS={'Para você':'foryou','Semelhantes aos favoritos':'favs','Romances':'Romance','Suspenses':'Suspense','Dramas':'Drama','Fantasias':'Fantasia','Terror':'Terror','Literatura brasileira':'Literatura brasileira','Fora da zona de conforto':'out'};
-/* Priorização pedida pela Mariah: nacionais e atuais primeiro, sem excluir internacionais e antigos. */
+/* Priorização pedida pela Mariah: nacionais e atuais primeiro, sem excluir internacionais e antigos.
+   Atualização de 09/12 (pedido dela às 00h41): livros atuais pesam bem mais — antes o bônus máximo
+   era +0,9 e perdia para português (+1), brasileiro (+0,7) e o acaso (até +0,8), por isso os antigos seguiam no topo. */
 const isBR=w=>!!w.pt||genresFrom(w.subjects||[]).includes('Literatura brasileira')||specific(w.subjects||[]).some(s=>/brazil|brasil|brazilian/i.test(s));
-const recencyBoost=y=>!y?0:y>=2021?.9:y>=2016?.6:y>=2010?.3:0;
+const recencyBoost=y=>!y?0:y>=2023?1.6:y>=2021?1.2:y>=2018?.8:y>=2010?.3:0;
 let REC={section:'',items:[],loading:false,error:false,token:0};
 const pickRandom=a=>a[Math.floor(Math.random()*a.length)];
 const likedGenres=()=>{const {g}=affinity();return [...new Set([...S.prefs.genres,...Object.entries(g).filter(([,v])=>avg(v)>0).sort((a,b)=>avg(b[1])-avg(a[1])).map(x=>x[0])])].filter(x=>GENRES[x]&&!S.prefs.avoid.includes(x))};
@@ -212,7 +214,14 @@ async function gather(kind){
   }
   /* Prioriza nacionais e atuais no "Para você": busca brasileira primeiro, sem excluir os outros gêneros. */
   out.push(...await fromGenre('Literatura brasileira','Nacional e atual: literatura brasileira, priorizada nas suas recomendações.',12));
+  /* Lançamentos recentes brasileiros, inclusive pouco conhecidos: ordenado por novidade, sem depender de popularidade. */
+  try{const l=await search({q:subjectQuery('Literatura brasileira'),sort:'new',limit:12});out.push(...l.map(d=>({...toWork(d),why:'Lançamento recente de literatura brasileira.'})))}catch(e){/* sem ordenação por novidade no catálogo: segue com as outras fontes */}
   out.push(...(await Promise.all(genres.map(g=>fromGenre(g,genreWhy(g),16)))).flat());
+  /* Livros parecidos com os que ela avaliou bem — pedido de 09/12. Antes isso só existia na sessão
+     "Semelhantes aos favoritos"; agora o "Para você" também traz. Os mal avaliados não geram parecidos: viram penalidade no rank(). */
+  for(const b of favorites().slice(0,2)){
+    try{out.push(...(await bySubjectsOf(b,'Parecido com')).filter(x=>x.key!==b.olKey))}catch(e){/* mantém as outras fontes */}
+  }
   for(const b of favorites().filter(b=>b.author).slice(0,2)){
     const l=await search({author:b.author.split(',')[0],limit:6});
     out.push(...l.map(d=>({...toWork(d),why:`Do mesmo autor de “${b.title}”, que você avaliou com ★ ${f1(b.rating)}.`,sameAuthor:true})));
@@ -224,15 +233,23 @@ function rank(items){
   const bad=fb.filter(f=>f.action==='combina').flatMap(f=>specific(f.subjects).slice(0,8).map(norm));
   const good=fb.filter(f=>f.action==='interesse').flatMap(f=>specific(f.subjects).slice(0,8).map(norm));
   S.books.filter(b=>b.status==='abandonado'&&b.weighAbandon).forEach(b=>bad.push(...specific(b.subjects).slice(0,8).map(norm)));
+  /* Pedido de 09/12: afinidade por assunto a partir das notas — antes só o feedback manual ("Não combina")
+     e os abandonados contavam. Livro com assunto igual ao de um livro avaliado com 4★ ou mais aproxima;
+     assunto igual ao de um livro com 2★ ou menos afasta. Abandonado já entra em "bad" acima, por isso não se repete aqui. */
+  const likedSubjects=[...new Set(S.books.filter(b=>b.rating>=4).flatMap(b=>specific(b.subjects||[]).slice(0,8).map(norm)))];
+  const dislikedSubjects=[...new Set(S.books.filter(b=>b.rating&&b.rating<=2).flatMap(b=>specific(b.subjects||[]).slice(0,8).map(norm)))];
   const mine=new Set(S.books.flatMap(b=>[b.olKey,norm(b.title)]));
   const seen=new Set();
   return items.filter(w=>{if(seen.has(w.key)||S.feedback[w.key]||mine.has(w.key)||mine.has(norm(w.title)))return false;seen.add(w.key);
       return !genresFrom(w.subjects).some(x=>S.prefs.avoid.includes(x))&&!S.prefs.avoid.includes(w.genre)})
-    .map(w=>{const subs=specific(w.subjects).map(norm);let s=Math.random()*.8+(w.votes>5?(w.rating||0)*.2:0)+(w.pt?1:0)+(isBR(w)?.7:0)+recencyBoost(w.year);
+    /* Nota do catálogo proporcional aos votos: antes só contava com mais de 5 votos, então um livro pouco conhecido (ex.: 5 avaliações) zerava. Com 5 votos vale metade; com 10 ou mais, vale tudo. */
+    .map(w=>{const subs=specific(w.subjects).map(norm);let s=Math.random()*.8+(w.rating||0)*.2*Math.min(1,(w.votes||0)/10)+(w.pt?1:0)+(isBR(w)?.7:0)+recencyBoost(w.year);
       genresFrom(w.subjects).forEach(x=>{if(g[x])s+=avg(g[x])*.5;if(S.prefs.genres.includes(x))s+=.5});
       const au=a[norm(w.author)];if(au)s+=avg(au);
       s+=Math.min(2,subs.filter(x=>good.includes(x)).length*.3)-Math.min(3,subs.filter(x=>bad.includes(x)).length*.4);
-      const tag=[];if(isBR(w))tag.push('nacional');if(w.year>=2016)tag.push('atual');
+      /* Assuntos dos livros avaliados: até +1,5 quando o assunto é de um livro que ela gostou, até −2 quando é de um que ela não gostou. */
+      s+=Math.min(1.5,subs.filter(x=>likedSubjects.includes(x)).length*.5)-Math.min(2,subs.filter(x=>dislikedSubjects.includes(x)).length*.5);
+      const tag=[];if(isBR(w))tag.push('nacional');if(w.year>=2020)tag.push('atual');
       return {...w,why:tag.length&&!w.why.includes('Nacional')?`${w.why} Priorizado por ser ${tag.join(' e ')}.`:w.why,score:s}}).sort((x,y)=>y.score-x.score);
 }
 async function loadRecs(label,fn){
@@ -247,7 +264,7 @@ VIEWS.descobrir=()=>`<h1>Descobrir</h1>
   <div class="row"><button class="primary" data-act="surprise">✦ Surpreenda-me</button></div>
   <form data-form="like" class="row" style="flex-wrap:nowrap"><input name="q" required placeholder="Livros semelhantes a…" aria-label="Título de referência"><button>Buscar</button></form>
   <div class="chips">${Object.keys(SECTIONS).map(l=>`<button class="chip" data-act="section" data-v="${l}" aria-pressed="${REC.section===l}">${l}</button>`).join('')}</div>
-  ${REC.section?`<h2>${esc(REC.section)}</h2>`:'<p class="muted">Escolha uma sessão. As sugestões vêm da Open Library e são ordenadas pelas suas notas, características, gêneros e respostas anteriores. Priorizamos livros nacionais e atuais, sem deixar de fora internacionais e clássicos. Os comentários em texto livre não são interpretados.</p>'}
+  ${REC.section?`<h2>${esc(REC.section)}</h2>`:'<p class="muted">Escolha uma sessão. As sugestões vêm da Open Library e são ordenadas pelo que você avaliou — do que gostou e do que não gostou —, pelas características, gêneros e respostas anteriores, e incluem livros parecidos com os que você avaliou bem, com o motivo de cada sugestão. Priorizamos livros nacionais e atuais, inclusive brasileiros contemporâneos pouco conhecidos, sem deixar de fora internacionais e clássicos. Os comentários em texto livre não são interpretados.</p>'}
   ${REC.loading?'<p class="muted">Procurando no catálogo…</p>':REC.error?netError:REC.section?REC.items.slice(0,12).map(recCard).join('')||`<p class="muted">${REC.section.startsWith('Semelhantes aos')&&!favorites().length?'Avalie algum livro com 4 estrelas ou mais para usar esta sessão.':'Sem sugestões novas aqui por enquanto.'}</p>`:''}
   ${Object.keys(S.feedback).length?`<details><summary>Minhas respostas (${Object.keys(S.feedback).length})</summary>${Object.entries(S.feedback).map(([k,f])=>`<div>${esc(f.title)} <span class="muted">· ${{interesse:'tenho interesse',lido:'já li',nao:'não me interessa',combina:'não combina'}[f.action]||''}</span> <button class="link" data-act="undoFeedback" data-key="${esc(k)}">desfazer</button></div>`).join('')}</details>`:''}`;
 ACT.section=el=>loadRecs(el.dataset.v,()=>gather(SECTIONS[el.dataset.v]));
