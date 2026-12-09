@@ -142,4 +142,44 @@ ACT.findCover=async el=>{const b=book(el.dataset.id);el.disabled=true;
   }catch(e){toast('Não consegui acessar o catálogo.')}finally{el.disabled=false}};
 ACT.useCover=()=>{const b=book(sheet.coverFor);b.cover=sheet.url;b.updated=true;closeModal();commit('Capa adicionada.')};
 
+/* ---------- buscar capas que faltam (em lote, um livro por vez) ---------- */
+let coverSearchRunning=false, coverSearchCancel=false;
+/* Só devolve uma capa real do catálogo (cover_i); nunca inventa URL e nunca
+   sobrescreve uma capa que já existe. Primeiro pelo ISBN, depois por título + autor. */
+async function findCoverFor(b){
+  const firstWithCover=docs=>(docs||[]).find(d=>d?.cover_i);
+  if(b.isbn&&/^[\d-]{9,}[\dXx]$/.test(b.isbn)){
+    try{const d=firstWithCover(await search({q:'isbn:'+b.isbn.replace(/-/g,''),limit:3}));if(d)return coverURL(d.cover_i)}catch(e){/* tenta por título + autor */}
+  }
+  try{const d=firstWithCover(await search({q:`${b.title} ${b.author||''}`,limit:3}));if(d)return coverURL(d.cover_i)}catch(e){/* sem capa no catálogo */}
+  return '';
+}
+ACT.cancelCovers=()=>{coverSearchCancel=true;toast('Parando a busca…')};
+ACT.findCovers=async()=>{
+  if(coverSearchRunning)return toast('Já estou buscando capas…');
+  const missing=S.books.filter(b=>!safeCover(b.cover));
+  if(!missing.length)return toast('Todos os livros já têm capa.');
+  if(!confirm(`Buscar capas para ${missing.length} livro(s) sem capa? A busca usa o catálogo e pode demorar um pouco.`))return;
+  coverSearchRunning=true;coverSearchCancel=false;
+  let found=0, notFound=0;
+  modal(`<h2>Buscando capas</h2><p class="muted">Procurando no catálogo, um livro por vez. Não feche o app.</p><p id="coverProgress">0 de ${missing.length}</p><div class="row"><button data-act="cancelCovers">Parar</button></div>`);
+  try{
+    for(let i=0;i<missing.length;i++){
+      if(coverSearchCancel||!$('#modal').open)break;
+      const b=missing[i], p=$('#coverProgress');
+      if(p)p.textContent=`${i+1} de ${missing.length} · ${b.title}`;
+      const url=await findCoverFor(b);
+      if(url){b.cover=url;b.updated=true;found++}else notFound++;
+      await new Promise(r=>setTimeout(r,150));
+    }
+  }finally{
+    coverSearchRunning=false;
+    const stopped=coverSearchCancel||!$('#modal').open;
+    if($('#modal').open)closeModal();
+    await save();
+    render();
+    toast(`${stopped?'Busca interrompida: ':''}${found} capas encontradas, ${notFound} sem capa no catálogo.`);
+  }
+};
+
 document.addEventListener('change',e=>{const t=e.target;if(t.hasAttribute('data-csv')&&t.files[0])readSheet(t.files[0])});

@@ -22,7 +22,8 @@ const f1=n=>n==null?'—':n.toLocaleString('pt-BR',{maximumFractionDigits:1});
 const book=id=>S.books.find(b=>b.id===id);
 const opt=(v,sel,label=v)=>`<option value="${esc(v)}" ${v===sel?'selected':''}>${esc(label)}</option>`;
 const safeCover=c=>/^(data:image\/(jpeg|png|webp|gif);base64,|https:\/\/covers\.openlibrary\.org\/)/.test(c||'')?c:'';
-const cover=b=>`<div class="cover"><span>${esc(b.title)}</span>${safeCover(b.cover)?`<img src="${esc(b.cover)}" alt="Capa de ${esc(b.title)}" loading="lazy">`:''}</div>`;
+const cover=b=>{const img=safeCover(b.cover);
+  return `<div class="cover">${img?`<img src="${esc(img)}" alt="Capa de ${esc(b.title)}" loading="lazy">`:''}<span class="cover-text"><span class="cover-title">${esc(b.title)||'Sem título'}</span>${b.author?`<span class="cover-author">${esc(b.author)}</span>`:''}<span class="cover-mark">❦</span></span></div>`};
 const starText=r=>r?`★ ${f1(r)}`:'';
 
 /* ---------- armazenamento (IndexedDB) ---------- */
@@ -102,7 +103,9 @@ function shelf(){
 VIEWS.biblioteca=()=>{
   const genres=[...new Set(S.books.flatMap(b=>b.genres))].sort();
   const tags=[...new Set(S.books.flatMap(b=>b.tags||[]))].sort();
-  return `<h1>Minha biblioteca</h1><div class="row"><button class="primary" data-act="addMenu">Adicionar livro</button><button data-act="csv">Importar planilha</button></div>
+  const missingCovers=S.books.filter(b=>!safeCover(b.cover)).length;
+  return `<h1>Minha biblioteca</h1><div class="row"><button class="primary" data-act="addMenu">Adicionar livro</button><button data-act="csv">Importar planilha</button>${missingCovers?`<button data-act="findCovers">Buscar capas que faltam</button>`:''}</div>
+  ${missingCovers?`<p class="muted">${missingCovers} livro(s) sem capa.</p>`:''}
   ${S.lastImport?'<button class="link" data-act="undoImport">Desfazer última importação</button>':''}
   <p class="muted">${S.books.length} livro(s) na estante</p>
   <input type="search" data-filter="q" value="${esc(F.q)}" placeholder="Buscar por título, autor ou editora" aria-label="Buscar na biblioteca">
